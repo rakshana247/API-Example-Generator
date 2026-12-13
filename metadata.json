@@ -1,0 +1,6 @@
+{
+  "name": "API Example Generator",
+  "description": "Generate and validate HTTP request examples from OpenAPI 3.x specifications using Gemini AI and AJV schema validation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
