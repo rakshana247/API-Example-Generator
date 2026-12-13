@@ -80,7 +80,10 @@ export async function createServer() {
           ? body.method.toUpperCase()
           : "GET") as HttpMethod,
         userValues: body.userValues,
-        allowDeterministicFallback: Boolean(body.allowDeterministicFallback),
+        allowDeterministicFallback:
+          body.allowDeterministicFallback === undefined
+            ? true
+            : Boolean(body.allowDeterministicFallback),
         simulateCandidateOverride: body.simulateCandidateOverride,
       };
 

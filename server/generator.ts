@@ -236,24 +236,63 @@ function parseJsonValueSafe(raw: string | undefined): unknown {
   }
 }
 
+function summarizeGeminiError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED")) {
+    return "Gemini API quota exceeded (429 RESOURCE_EXHAUSTED)";
+  }
+  if (raw.includes("403") || raw.includes("PERMISSION_DENIED")) {
+    return "Gemini API permission denied (403)";
+  }
+  if (raw.includes("400") || raw.includes("API_KEY_INVALID")) {
+    return "Gemini API key invalid or bad request (400)";
+  }
+  if (raw.includes("timed out")) {
+    return raw;
+  }
+  return raw.length > 180 ? `${raw.slice(0, 180)}...` : raw;
+}
+
+function isNonRetryableGeminiError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("429") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
+    msg.includes("403") ||
+    msg.includes("PERMISSION_DENIED") ||
+    msg.includes("400") ||
+    msg.includes("API_KEY_INVALID") ||
+    msg.includes("404") ||
+    msg.includes("NOT_FOUND")
+  );
+}
+
 async function callGeminiWithRetry(
   ai: GoogleGenAI,
   userPrompt: string
 ): Promise<RawGeminiPayload> {
   let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: userPrompt,
-        config: {
-          systemInstruction: TRUSTED_SYSTEM_INSTRUCTIONS,
-          responseMimeType: "application/json",
-          responseSchema: GEMINI_RESPONSE_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          seed: 42,
-        },
-      });
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: userPrompt,
+          config: {
+            systemInstruction: TRUSTED_SYSTEM_INSTRUCTIONS,
+            responseMimeType: "application/json",
+            responseSchema: GEMINI_RESPONSE_SCHEMA,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            seed: 42,
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error("Gemini API request timed out after 7.5s.")),
+            7500
+          )
+        ),
+      ]);
       const text = (response.text ?? "").trim();
       if (!text) {
         throw new Error("Gemini returned an empty response body.");
@@ -261,14 +300,15 @@ async function callGeminiWithRetry(
       return JSON.parse(text) as RawGeminiPayload;
     } catch (err) {
       lastError = err;
-      if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      if (isNonRetryableGeminiError(err) || String(err).includes("timed out")) {
+        break;
+      }
+      if (attempt < 1) {
+        await new Promise((r) => setTimeout(r, 300));
       }
     }
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Gemini generation failed.");
+  throw new Error(summarizeGeminiError(lastError));
 }
 
 function finalizeContract(contract: OutputContract): OutputContract {
@@ -644,6 +684,14 @@ export async function generateApiExample(
       }
     }
     validationReport.valid = false;
+  }
+
+  if (generationMode === "deterministic_fallback" && fallbackReason) {
+    specWarnings.push({
+      field: "gemini_api",
+      category: "warning",
+      message: `${fallbackReason}. Generated using deterministic schema fallback (not AI-synthesized).`,
+    });
   }
 
   validationReport.warnings = [...specWarnings, ...validationReport.warnings];

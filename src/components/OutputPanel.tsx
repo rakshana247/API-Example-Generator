@@ -223,6 +223,22 @@ export function OutputPanel({
           </div>
         ) : (
           <div className="space-y-4">
+            {contract.source.generation_mode === "deterministic_fallback" &&
+              contract.source.fallback_reason !== "Direct candidate validation" && (
+                <div
+                  role="status"
+                  className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900"
+                >
+                  <p className="font-semibold">
+                    Deterministic Schema Fallback Active (Not AI-Synthesized)
+                  </p>
+                  <p className="mt-0.5 text-amber-800">
+                    {contract.source.fallback_reason ??
+                      "Gemini API was unavailable."}
+                  </p>
+                </div>
+              )}
+
             {/* Method + URL bar */}
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-md flex items-center gap-3 overflow-x-auto">
               <span className="text-xs font-mono font-bold text-blue-700 shrink-0">

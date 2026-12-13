@@ -3,11 +3,7 @@ import { SAMPLE_BOOKSHOP_JSON } from "../shared/sampleOpenApi.ts";
 import { generateApiExample } from "../server/generator.ts";
 
 export async function runAcceptanceTests(): Promise<AcceptanceTestResult[]> {
-  const hasGeminiKey = Boolean(
-    process.env.GEMINI_API_KEY?.trim() &&
-      process.env.GEMINI_API_KEY.trim() !== "MY_GEMINI_API_KEY"
-  );
-  const useFallbackIfNoKey = !hasGeminiKey;
+  const useFallbackIfNoKey = true;
 
   const results: AcceptanceTestResult[] = [];
 

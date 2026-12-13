@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   AcceptanceTestResult,
   HttpMethod,
@@ -6,6 +6,7 @@ import type {
   ParsedEndpoint,
 } from "../shared/types.ts";
 import { SAMPLE_BOOKSHOP_JSON } from "../shared/sampleOpenApi.ts";
+import { fetchApiJson } from "./utils/apiClient.ts";
 import { InputPanel } from "./components/InputPanel.tsx";
 import { OutputPanel } from "./components/OutputPanel.tsx";
 import { ValidationPanel } from "./components/ValidationPanel.tsx";
@@ -79,6 +80,10 @@ export default function App() {
 
   const [selectedEndpoint, setSelectedEndpoint] = useState<string>("");
   const [selectedMethod, setSelectedMethod] = useState<HttpMethod>("GET");
+  const selectedEndpointRef = useRef(selectedEndpoint);
+  const selectedMethodRef = useRef(selectedMethod);
+  selectedEndpointRef.current = selectedEndpoint;
+  selectedMethodRef.current = selectedMethod;
 
   const [contract, setContract] = useState<OutputContract | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
@@ -101,14 +106,23 @@ export default function App() {
         return;
       }
       try {
-        const res = await fetch("/api/parse-spec", {
+        const { data, ok } = await fetchApiJson<{
+          ok?: boolean;
+          error?: string;
+          details?: string;
+          spec?: {
+            title: string;
+            openapiVersion: string;
+            baseUrl: string;
+            endpoints: ParsedEndpoint[];
+          };
+        }>("/api/parse-spec", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ openApiJson }),
           signal: controller.signal,
         });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
+        if (!ok || !data.ok || !data.spec) {
           setEndpoints([]);
           setSpecMeta(null);
           setParseError({
@@ -128,12 +142,14 @@ export default function App() {
 
         // Sync selected endpoint/method if current selection is absent
         if (parsedEndpoints.length > 0) {
+          const curEndpoint = selectedEndpointRef.current;
+          const curMethod = selectedMethodRef.current;
           const match = parsedEndpoints.find(
-            (e) => e.path === selectedEndpoint && e.method === selectedMethod
+            (e) => e.path === curEndpoint && e.method === curMethod
           );
           if (!match) {
             const pathMatch = parsedEndpoints.find(
-              (e) => e.path === selectedEndpoint
+              (e) => e.path === curEndpoint
             );
             if (pathMatch) {
               setSelectedMethod(pathMatch.method);
@@ -145,7 +161,12 @@ export default function App() {
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
-          setParseError({ error: "Unable to parse OpenAPI JSON" });
+          setEndpoints([]);
+          setSpecMeta(null);
+          setParseError({
+            error: "Unable to parse OpenAPI JSON",
+            details: err instanceof Error ? err.message : undefined,
+          });
         }
       }
     }, 180);
@@ -154,7 +175,7 @@ export default function App() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [openApiJson, selectedEndpoint, selectedMethod]);
+  }, [openApiJson]);
 
   const handleSelectEndpoint = (path: string) => {
     setSelectedEndpoint(path);
@@ -164,11 +185,13 @@ export default function App() {
     }
   };
 
-  const handleGenerate = async (allowDeterministicFallback = false) => {
+  const handleGenerate = async (allowDeterministicFallback = true) => {
     setIsGenerating(true);
     setGenError(null);
     try {
-      const res = await fetch("/api/generate", {
+      const { data, ok } = await fetchApiJson<
+        OutputContract & { error?: string }
+      >("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -178,8 +201,7 @@ export default function App() {
           allowDeterministicFallback,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!ok) {
         setGenError(data.error ?? "Request generation failed.");
         return;
       }
@@ -216,7 +238,9 @@ export default function App() {
     setIsGenerating(true);
     setGenError(null);
     try {
-      const res = await fetch("/api/generate", {
+      const { data, ok } = await fetchApiJson<
+        OutputContract & { error?: string }
+      >("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -225,7 +249,10 @@ export default function App() {
           method: "GET",
         }),
       });
-      const data = await res.json();
+      if (!ok) {
+        setGenError(data.error ?? "Failed to test malformed JSON");
+        return;
+      }
       setContract(data as OutputContract);
     } catch (err) {
       setGenError(err instanceof Error ? err.message : "Failed to test malformed JSON");
@@ -249,7 +276,9 @@ export default function App() {
     setIsGenerating(true);
     setGenError(null);
     try {
-      const res = await fetch("/api/generate", {
+      const { data, ok } = await fetchApiJson<
+        OutputContract & { error?: string }
+      >("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -271,7 +300,10 @@ export default function App() {
           },
         }),
       });
-      const data = await res.json();
+      if (!ok) {
+        setGenError(data.error ?? "Failed to validate incomplete payload.");
+        return;
+      }
       setContract(data as OutputContract);
     } catch (err) {
       setGenError(
@@ -287,13 +319,15 @@ export default function App() {
     setIsRunningTests(true);
     setTestError(null);
     try {
-      const res = await fetch("/api/run-tests", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) {
+      const { data, ok } = await fetchApiJson<{
+        results?: AcceptanceTestResult[];
+        error?: string;
+      }>("/api/run-tests", { method: "POST" });
+      if (!ok || !data.results) {
         setTestError(data.error ?? "Failed to execute acceptance tests.");
         return;
       }
-      setTestResults(data.results as AcceptanceTestResult[]);
+      setTestResults(data.results);
     } catch (err) {
       setTestError(
         err instanceof Error ? err.message : "Failed to connect to test runner."
@@ -387,7 +421,7 @@ export default function App() {
                   onSelectMethod={setSelectedMethod}
                   onLoadSample={handleLoadSample}
                   onReset={handleReset}
-                  onGenerate={() => handleGenerate(false)}
+                  onGenerate={() => handleGenerate(true)}
                   onLoadMalformedPreset={handleLoadMalformedPreset}
                   onLoadInjectionPreset={handleLoadInjectionPreset}
                   onValidateIncompletePreset={handleValidateIncompletePreset}
